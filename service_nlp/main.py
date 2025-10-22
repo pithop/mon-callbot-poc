@@ -1,33 +1,32 @@
+import os
 import time
 import uvicorn
 from fastapi import FastAPI
 from pydantic import BaseModel
-from ctransformers import AutoModelForCausalLM
+from groq import Groq # Nouvelle librairie
 
-# --- Configuration (MODIFIÉE) ---
-# On prend un modèle beaucoup plus léger : TinyLlama-1.1B-Chat
-# Il ne fait que ~670 Mo au lieu de 4.1 Go.
-MODEL_ID = "TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF"
-MODEL_FILE = "tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf" 
-MODEL_TYPE = "llama" # Le type de modèle est 'llama'
 
-print(f"--- Chargement du modèle {MODEL_ID} ---")
-# On charge le modèle au démarrage (téléchargement de ~670 Mo)
-try:
-    llm = AutoModelForCausalLM.from_pretrained(
-        MODEL_ID,
-        model_file=MODEL_FILE,
-        model_type=MODEL_TYPE,
-    )
-    print("--- Modèle NLP (léger) chargé avec succès ---")
-except Exception as e:
-    print(f"Erreur lors du chargement du modèle: {e}")
+API_KEY = os.environ.get("GROQ_API_KEY")
+if not API_KEY:
+    print("ERREUR: La variable d'environnement GROQ_API_KEY n'est pas définie.")
+    print("Veuillez la définir avec : export GROQ_API_KEY='votre_clé'")
     exit()
 
-# Crée l'application FastAPI
+
+try:
+    client = Groq(api_key=API_KEY)
+    print("--- Client Groq (NLP) initialisé avec succès ---")
+except Exception as e:
+    print(f"Erreur lors de l'initialisation du client Groq: {e}")
+    exit()
+
+
+MODEL = "llama-3.3-70b-versatile" 
+
+
 app = FastAPI(
     title="Service de Génération de Texte (NLP)",
-    description="API pour générer des réponses avec TinyLlama (version légère)."
+    description="API pour générer des réponses avec Groq (LLaMA 3)."
 )
 
 # Modèle de données pour la requête (inchangé)
@@ -36,7 +35,6 @@ class GenerationRequest(BaseModel):
     max_tokens: int = 150
 
 # --- Point d'entrée (Endpoint) ---
-
 @app.post("/generate")
 async def generate_response(request: GenerationRequest):
     """
@@ -45,35 +43,28 @@ async def generate_response(request: GenerationRequest):
     print(f"Réception du prompt: {request.prompt}")
     start_time = time.time() # Début du chrono
 
-    # --- Prompt Template (MODIFIÉ) ---
-    # Chaque modèle a sa propre façon de "comprendre" les instructions.
-    # TinyLlama-Chat utilise ce format spécifique.
     system_prompt = "Tu es un assistant IA pour un callbot. Réponds de manière concise et naturelle en français."
-    
-    # Formatage spécifique pour TinyLlama
-    formatted_prompt = f"""<|system|>
-{system_prompt}
-<|user|>
-{request.prompt}
-<|assistant|>"""
 
     try:
-        # 1. Générer la réponse
-        print("Génération en cours...")
-        response_text = llm(
-            formatted_prompt,
-            max_new_tokens=request.max_tokens,
+        print("Génération Groq en cours...")
+        chat_completion = client.chat.completions.create(
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": request.prompt}
+            ],
+            model=MODEL,
             temperature=0.7,
-            stop=["<|user|>"] # On l'arrête s'il essaie de simuler l'utilisateur
+            max_tokens=request.max_tokens,
         )
-        
-        end_time = time.time() # Fin du chrono
+
+        response_text = chat_completion.choices[0].message.content
+
+        end_time = time.time() 
         processing_time = end_time - start_time
-        
-        print(f"Génération terminée en {processing_time:.2f}s")
+
+        print(f"Génération (Groq) terminée en {processing_time:.2f}s")
         print(f"Réponse: {response_text}")
 
-        # 2. Renvoyer le résultat
         return {
             "prompt_recu": request.prompt,
             "reponse_generee": response_text.strip(),
@@ -81,10 +72,9 @@ async def generate_response(request: GenerationRequest):
         }
 
     except Exception as e:
-        print(f"Erreur durant la génération: {e}")
+        print(f"Erreur durant la génération Groq: {e}")
         return {"error": str(e)}, 500
 
-# --- Lancement du serveur (inchangé) ---
 if __name__ == "__main__":
-    # On utilise toujours le port 8002
+    #port 8002
     uvicorn.run("main:app", host="0.0.0.0", port=8002, reload=True)

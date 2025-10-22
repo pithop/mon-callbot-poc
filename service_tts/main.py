@@ -4,18 +4,26 @@ import uuid
 import uvicorn
 from fastapi import FastAPI
 from pydantic import BaseModel
-from fastapi.responses import FileResponse
+# FIX 2: On importe JSONResponse pour les vraies erreurs
+from fastapi.responses import FileResponse, JSONResponse 
 from starlette.background import BackgroundTask
 from TTS.api import TTS
 
+# --- FIX 1: Correction du chemin ---
+# On récupère le chemin absolu du script actuel (main.py)
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+# On construit un chemin absolu vers question.wav (qui est un dossier au-dessus)
+SPEAKER_WAV_PATH = os.path.normpath(os.path.join(SCRIPT_DIR, "..", "test_audio.mp3"))
+print(f"--- Fichier speaker_wav (voix) : {SPEAKER_WAV_PATH} ---")
+# On vérifie qu'il existe
+if not os.path.exists(SPEAKER_WAV_PATH):
+    print(f"ERREUR: Fichier speaker introuvable ! Assure-toi que 'question.wav' est à la racine.")
+    # On peut s'arrêter ici, mais on va laisser le code planter pour voir l'erreur
+    
 # --- Configuration ---
-# On choisit un modèle VITS pour le français.
-# Il est de très bonne qualité et plus léger que XTTS.
-MODEL_NAME = "tts_models/fr/css10/vits"
+MODEL_NAME = "tts_models/multilingual/multi-dataset/xtts_v2"
 
 print(f"--- Chargement du modèle TTS {MODEL_NAME} ---")
-# On charge le modèle au démarrage.
-# Le téléchargement se fera au premier lancement (par le serveur GitHub, pas toi).
 try:
     # On force l'utilisation du CPU. 
     tts = TTS(model_name=MODEL_NAME, gpu=False) 
@@ -51,10 +59,11 @@ async def synthesize_speech(request: TTSRequest):
     try:
         # 1. Générer le fichier audio
         print("Génération audio en cours...")
-        # On utilise 'tts_to_file' pour sauvegarder le .wav
         tts.tts_to_file(
             text=request.text,
-            file_path=output_path
+            file_path=output_path,
+            language="fr",
+            speaker_wav=SPEAKER_WAV_PATH # <-- FIX 1: On utilise le chemin absolu
         )
         
         end_time = time.time() # Fin du chrono
@@ -64,20 +73,21 @@ async def synthesize_speech(request: TTSRequest):
         print(f"Fichier audio sauvegardé: {output_path}")
 
         # 2. Renvoyer le fichier
-        # On crée une "tâche de fond" pour supprimer le fichier APRÈS
-        # que la réponse ait été envoyée au client.
         cleanup_task = BackgroundTask(os.remove, output_path)
-
         return FileResponse(
             output_path,
             media_type="audio/wav",
-            filename="response.wav", # Nom du fichier que l'utilisateur téléchargera
+            filename="response.wav",
             background=cleanup_task
         )
 
     except Exception as e:
         print(f"Erreur durant la synthèse: {e}")
-        return {"error": str(e)}, 500
+        # --- FIX 2: On renvoie une VRAIE erreur 500 ---
+        return JSONResponse(
+            status_code=500,
+            content={"error": f"Erreur durant la synthèse: {e}"}
+        )
 
 # --- Lancement du serveur (pour le développement) ---
 if __name__ == "__main__":

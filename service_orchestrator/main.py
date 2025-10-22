@@ -5,6 +5,7 @@ from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.responses import FileResponse
 import os
 import uuid
+from starlette.background import BackgroundTask
 
 # --- Configuration ---
 app = FastAPI(
@@ -95,7 +96,7 @@ async def chat_audio_pipeline(file: UploadFile = File(...)):
             temp_out_filename,
             media_type="audio/wav",
             filename="final_response.wav",
-            background=os.remove(temp_out_filename)
+            background=BackgroundTask(os.remove, temp_out_filename)
         )
 
     except Exception as e:
